@@ -25,7 +25,7 @@ Administrators should review the site's privacy policy and explain the cookie an
 
 ## Results and scoring
 
-Live scores use a regularized Bradley–Terry-style pairwise model. Each idea's displayed score estimates its probability of beating a randomly selected active idea, averaged over the other active ideas. A neutral zero-rating prior leaves ideas with no comparisons tied at 50%; regularization limits extreme scores from sparse data. Results display per-idea comparison counts and flag ideas with fewer than five comparisons. The score is descriptive of this survey's recorded choices, not a respondent-level or representative estimate.
+Live scores use a regularized Bradley–Terry-style pairwise model. Each idea's displayed score estimates its probability of beating a randomly selected active idea, averaged over the other active ideas. A neutral zero-rating prior leaves ideas with no comparisons tied at 50%; regularization limits extreme scores from sparse data. Results display per-idea comparison counts and flag ideas with fewer than five comparisons. If a ranking cannot be calculated reliably, the results endpoint reports an error instead of displaying an unconverged ranking. The score is descriptive of this survey's recorded choices, not a respondent-level or representative estimate.
 
 Results are fetched on a separate view rather than shown on the voting cards. Imported result snapshots are displayed in their own historical section and never mixed into live scores. Skips are not included in the pairwise model.
 
@@ -58,6 +58,7 @@ The public REST namespace is `community-idea-voting/v1`; its public endpoints on
 ## Verification
 
 - Run the standalone ranking fixtures with `php tests/test-scoring.php`.
+- Run the historical result storage fixtures with `php tests/test-import.php`.
 - Run PHP syntax checks on plugin PHP files with `php -l`.
 - Run JavaScript syntax checks with `node --check assets/voting.js` and `node --check assets/block-editor.js`.
 - On a WordPress test site, smoke-test plugin activation/schema creation and upgrades, public REST voting and skip flows, session mismatch and replay rejection, pending moderation gating, CSV import/export, rewrite URLs, shortcode/block rendering, mobile layout, and keyboard operation.

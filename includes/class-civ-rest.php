@@ -432,6 +432,9 @@ final class CIV_REST
             return new WP_Error('civ_results_storage_failed', __('Results could not be loaded. Please try again later.', 'community-idea-voting'), array('status' => 500));
         }
         $ranking = $this->calculate_ranking($ideas, $comparisons);
+        if (is_wp_error($ranking)) {
+            return $ranking;
+        }
         $historical = $wpdb->get_results($wpdb->prepare(
             'SELECT idea_text, score, comparison_count, source, source_timestamp FROM ' . CIV_DB::table('historical_results') . ' WHERE survey_id = %d AND idea_status = \'active\' ORDER BY score DESC, id ASC',
             $survey_id
@@ -487,7 +490,8 @@ final class CIV_REST
             $counts[$second] += $total;
         }
 
-        for ($iteration = 0; $iteration < 300; $iteration++) {
+        $converged = false;
+        for ($iteration = 0; $iteration < 100; $iteration++) {
             $gradient = array_fill_keys($ids, 0.0);
             foreach ($games as $game) {
                 $probability = $this->logistic($ratings[$game['first']] - $ratings[$game['second']]);
@@ -495,11 +499,54 @@ final class CIV_REST
                 $gradient[$game['first']] += $error;
                 $gradient[$game['second']] -= $error;
             }
+            $max_gradient = 0.0;
+            $free = array();
             foreach ($ids as $id) {
                 $gradient[$id] -= 0.05 * $ratings[$id];
-                $ratings[$id] += 0.03 * $gradient[$id];
-                $ratings[$id] = max(-12.0, min(12.0, $ratings[$id]));
+                if (($ratings[$id] <= -12.0 && $gradient[$id] < 0) || ($ratings[$id] >= 12.0 && $gradient[$id] > 0)) {
+                    $gradient[$id] = 0.0;
+                    $free[$id] = false;
+                } else {
+                    $free[$id] = true;
+                }
+                $max_gradient = max($max_gradient, abs($gradient[$id]));
             }
+            if ($max_gradient < 0.00001) {
+                $converged = true;
+                break;
+            }
+
+            $step = $this->ranking_newton_step($ids, $games, $ratings, $gradient, $free);
+            $predicted_improvement = 0.0;
+            foreach ($ids as $id) {
+                $next = max(-12.0, min(12.0, $ratings[$id] + $step[$id]));
+                $predicted_improvement += $gradient[$id] * ($next - $ratings[$id]);
+            }
+            if ($predicted_improvement > 0 && $predicted_improvement < 0.0000000001) {
+                $converged = true;
+                break;
+            }
+            $objective = $this->ranking_objective($ratings, $games);
+            $accepted = false;
+            for ($scale = 1.0; $scale >= 0.000000001; $scale *= 0.5) {
+                $candidate = $ratings;
+                $improvement = 0.0;
+                foreach ($ids as $id) {
+                    $candidate[$id] = max(-12.0, min(12.0, $ratings[$id] + $scale * $step[$id]));
+                    $improvement += $gradient[$id] * ($candidate[$id] - $ratings[$id]);
+                }
+                if ($improvement > 0 && $this->ranking_objective($candidate, $games) >= $objective + 0.0001 * $improvement) {
+                    $ratings = $candidate;
+                    $accepted = true;
+                    break;
+                }
+            }
+            if (!$accepted) {
+                break;
+            }
+        }
+        if (!$converged) {
+            return new WP_Error('civ_ranking_not_converged', __('Results could not be calculated reliably. Please try again later.', 'community-idea-voting'), array('status' => 503));
         }
 
         $ranking = array();
@@ -525,6 +572,82 @@ final class CIV_REST
             return $second['score'] <=> $first['score'];
         });
         return $ranking;
+    }
+
+    private function ranking_objective($ratings, $games)
+    {
+        $value = 0.0;
+        foreach ($ratings as $rating) {
+            $value -= 0.025 * $rating * $rating;
+        }
+        foreach ($games as $game) {
+            $difference = $ratings[$game['first']] - $ratings[$game['second']];
+            $value += $game['first_wins'] * log($this->logistic($difference));
+            $value += ($game['total'] - $game['first_wins']) * log($this->logistic(-$difference));
+        }
+        return $value;
+    }
+
+    private function ranking_newton_step($ids, $games, $ratings, $gradient, $free)
+    {
+        $diagonal = array_fill_keys($ids, 0.05);
+        $weights = array();
+        foreach ($games as $game) {
+            $probability = $this->logistic($ratings[$game['first']] - $ratings[$game['second']]);
+            $weight = $game['total'] * $probability * (1.0 - $probability);
+            $weights[] = array($game['first'], $game['second'], $weight);
+            $diagonal[$game['first']] += $weight;
+            $diagonal[$game['second']] += $weight;
+        }
+
+        $step = array_fill_keys($ids, 0.0);
+        $residual = $gradient;
+        $direction = array();
+        $residual_product = 0.0;
+        foreach ($ids as $id) {
+            $direction[$id] = $residual[$id] / $diagonal[$id];
+            $residual_product += $residual[$id] * $direction[$id];
+        }
+        $initial_product = $residual_product;
+        // Conjugate gradients solve the sparse positive-definite Hessian without building a dense matrix.
+        for ($iteration = 0; $iteration < min(count($ids), 200) && $residual_product > $initial_product * 0.000000000001; $iteration++) {
+            $product = array_fill_keys($ids, 0.0);
+            foreach ($ids as $id) {
+                if ($free[$id]) {
+                    $product[$id] = 0.05 * $direction[$id];
+                }
+            }
+            foreach ($weights as $weight) {
+                list($first, $second, $amount) = $weight;
+                $difference = $amount * ($direction[$first] - $direction[$second]);
+                if ($free[$first]) {
+                    $product[$first] += $difference;
+                }
+                if ($free[$second]) {
+                    $product[$second] -= $difference;
+                }
+            }
+            $denominator = 0.0;
+            foreach ($ids as $id) {
+                $denominator += $direction[$id] * $product[$id];
+            }
+            if ($denominator <= 0.0) {
+                break;
+            }
+            $scale = $residual_product / $denominator;
+            $next_product = 0.0;
+            foreach ($ids as $id) {
+                $step[$id] += $scale * $direction[$id];
+                $residual[$id] -= $scale * $product[$id];
+                $next_product += $residual[$id] * $residual[$id] / $diagonal[$id];
+            }
+            $ratio = $next_product / $residual_product;
+            foreach ($ids as $id) {
+                $direction[$id] = $residual[$id] / $diagonal[$id] + $ratio * $direction[$id];
+            }
+            $residual_product = $next_product;
+        }
+        return $step;
     }
 
     private function logistic($value)

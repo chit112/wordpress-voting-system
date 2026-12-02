@@ -186,6 +186,27 @@ final class CIV_DB
         return $inserted ? (int) $wpdb->insert_id : 0;
     }
 
+    public static function add_historical_result($survey_id, $row)
+    {
+        global $wpdb;
+
+        $approved = in_array($row['idea_status'], array('approved', 'active'), true);
+        return (bool) $wpdb->insert(
+            self::table('historical_results'),
+            array(
+                'survey_id' => $survey_id,
+                'idea_text' => $row['idea'],
+                'idea_status' => $approved ? 'active' : $row['idea_status'],
+                'score' => $row['score'] === '' ? null : (float) $row['score'],
+                'comparison_count' => $row['comparison_count'] === '' ? 0 : (int) $row['comparison_count'],
+                'source' => $row['source'] === '' ? 'legacy survey export' : $row['source'],
+                'source_timestamp' => $row['source_timestamp'],
+                'imported_at' => self::now(),
+            ),
+            array('%d', '%s', '%s', '%f', '%d', '%s', '%s', '%s')
+        );
+    }
+
     public static function audit($survey_id, $idea_id, $event, $previous_state = '', $new_state = '', $details = '')
     {
         global $wpdb;

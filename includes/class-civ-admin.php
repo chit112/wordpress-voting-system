@@ -579,21 +579,7 @@ final class CIV_Admin
                         }
                     }
                 }
-                $inserted = $wpdb->insert(
-                    CIV_DB::table('historical_results'),
-                    array(
-                        'survey_id' => $survey_id,
-                        'idea_text' => $row['idea'],
-                        'idea_status' => $approved ? 'active' : $row['idea_status'],
-                        'score' => $row['score'] === '' ? null : (float) $row['score'],
-                        'comparison_count' => $row['comparison_count'] === '' ? 0 : (int) $row['comparison_count'],
-                        'source' => $row['source'] === '' ? 'legacy survey export' : $row['source'],
-                        'source_timestamp' => $row['source_timestamp'],
-                        'imported_at' => CIV_DB::now(),
-                    ),
-                    array('%d', '%s', '%f', '%d', '%s', '%s', '%s')
-                );
-                if (!$inserted) {
+                if (!CIV_DB::add_historical_result($survey_id, $row)) {
                     $wpdb->query('ROLLBACK');
                     wp_die(esc_html__('A historical result could not be saved; no import was saved.', 'community-idea-voting'), '', array('response' => 500));
                 }
