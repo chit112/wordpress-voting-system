@@ -19,6 +19,7 @@ define('CIV_DIR', plugin_dir_path(__FILE__));
 define('CIV_URL', plugin_dir_url(__FILE__));
 
 require_once CIV_DIR . 'includes/class-civ-db.php';
+require_once CIV_DIR . 'includes/class-civ-vote-import.php';
 require_once CIV_DIR . 'includes/class-civ-rest.php';
 require_once CIV_DIR . 'includes/class-civ-admin.php';
 require_once CIV_DIR . 'includes/class-civ-public.php';

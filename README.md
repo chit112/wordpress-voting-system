@@ -29,6 +29,14 @@ Live scores use a regularized Bradley–Terry-style pairwise model. Each idea's 
 
 Results are fetched on a separate view rather than shown on the voting cards. Imported result snapshots are displayed in their own historical section and never mixed into live scores. Skips are not included in the pairwise model.
 
+## Continue an exported survey
+
+The **Continue an exported survey** form imports pairwise votes from the source workbook into an **empty, open** live survey. Create the survey first with its original title and question; do not add ideas or votes to it before importing. Save the workbook's **Choices** and **Winning Votes** sheets as separate UTF-8 CSV files and upload them in the matching fields. Do not import the Losing Votes sheet: it repeats the same comparisons.
+
+The Choices CSV must include `Id,Question Id,Wins,Losses,Votes,Data,Seed`. The Winning Votes CSV must include `Id,Question Id,Choice Id,Loser Choice Id,Created At`; other columns are ignored. Both files must come from the same complete export of one question. Files are limited to 5 MB each, 5,000 choices, and 100,000 votes. Each vote is checked against the choice IDs and the choice totals before anything is saved. The import is transactional and refuses a nonempty survey, so retrying it cannot duplicate votes in that survey. Back up the site database before importing and perform the migration on staging first.
+
+Seed ideas become active; user-submitted ideas are pending moderation. Separate source IDs remain separate even when their text is identical. Votes involving pending ideas are retained but are excluded from the live ranking until both ideas are active. The new survey continues accepting votes; its Bradley–Terry scores are recalculated from the imported and new comparisons and will not necessarily match the source's scores or Elo ratings. The import preserves vote timestamps but not source voter IDs, tracking fields, or browser history; prior voters may see comparisons again. Stop voting on the old survey before the final export, because later votes there will not be synchronized.
+
 ## Historical CSV import
 
 The admin import accepts UTF-8 CSV up to 5 MB and 5,000 rows, with these exact column names (extra columns are ignored):
@@ -45,7 +53,7 @@ Let's Roll Ideas & Feedback,What should we improve?,Example idea,approved,0.72,1
 - `source` identifies the export/source system.
 - `source_timestamp` is optional and should use UTC `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS` (convert timestamps from another timezone before import).
 
-Rows with the same survey title and question are grouped into a closed, read-only historical survey. Each row is retained with its approval state, import time, and source provenance. Unapproved historical rows are hidden from public results; approved aggregate snapshots are shown separately from live rankings. No pairwise votes are fabricated from aggregates. This import path handles idea-level aggregate snapshots, not raw pairwise records. The current hosted survey's export fields have not been supplied or validated against this canonical format; map and transform the actual export before importing it. If the source export contains raw comparison events and they are semantically validated, add a dedicated migration for them rather than interpreting them as aggregate rows.
+Rows with the same survey title and question are grouped into a closed, read-only historical survey. Each row is retained with its approval state, import time, and source provenance. Unapproved historical rows are hidden from public results; approved aggregate snapshots are shown separately from live rankings. No pairwise votes are fabricated from aggregates. This import path handles idea-level aggregate snapshots, not raw pairwise records.
 
 The import form can also copy approved/active ideas into a selected open survey. Existing active or pending ideas with the same text are not duplicated; pending ideas are not auto-approved.
 
@@ -59,6 +67,7 @@ The public REST namespace is `community-idea-voting/v1`; its public endpoints on
 
 - Run the standalone ranking fixtures with `php tests/test-scoring.php`.
 - Run the historical result storage fixtures with `php tests/test-import.php`.
+- Run the continuing-survey import fixtures with `php tests/test-vote-import.php`.
 - Run PHP syntax checks on plugin PHP files with `php -l`.
 - Run JavaScript syntax checks with `node --check assets/voting.js` and `node --check assets/block-editor.js`.
 - On a WordPress test site, smoke-test plugin activation/schema creation and upgrades, public REST voting and skip flows, session mismatch and replay rejection, pending moderation gating, CSV import/export, rewrite URLs, shortcode/block rendering, mobile layout, and keyboard operation.

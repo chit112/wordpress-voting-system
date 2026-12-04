@@ -14,6 +14,7 @@ final class CIV_Admin
         add_action('admin_post_civ_moderate_idea', array($this, 'moderate_idea'));
         add_action('admin_post_civ_export', array($this, 'export'));
         add_action('admin_post_civ_import', array($this, 'import'));
+        add_action('admin_post_civ_import_votes', array($this, 'import_votes'));
     }
 
     public function add_menu()
@@ -214,6 +215,26 @@ final class CIV_Admin
             <?php else : ?>
                 <p><?php echo esc_html__('No administrative actions recorded yet.', 'community-idea-voting'); ?></p>
             <?php endif; ?>
+
+            <h2><?php echo esc_html__('Continue an exported survey', 'community-idea-voting'); ?></h2>
+            <p><?php echo esc_html__('Import the Choices and Winning Votes sheets as CSV into an empty open survey. Seed ideas become active, user submissions remain pending, and existing votes count in the live ranking. See the README for instructions.', 'community-idea-voting'); ?></p>
+            <form method="post" enctype="multipart/form-data" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+                <input type="hidden" name="action" value="civ_import_votes">
+                <?php wp_nonce_field('civ_import_votes'); ?>
+                <label><?php echo esc_html__('Empty open survey', 'community-idea-voting'); ?>
+                    <select name="survey_id" required>
+                        <option value=""><?php echo esc_html__('Select a survey', 'community-idea-voting'); ?></option>
+                        <?php foreach ($surveys as $survey) : ?>
+                            <?php if ($survey->status === 'open' && $survey->kind === 'live') : ?>
+                                <option value="<?php echo (int) $survey->id; ?>"><?php echo esc_html($survey->title); ?> (<?php echo (int) $survey->id; ?>)</option>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+                <label><?php echo esc_html__('Choices CSV', 'community-idea-voting'); ?> <input type="file" name="choices_csv" accept=".csv,text/csv" required></label>
+                <label><?php echo esc_html__('Winning Votes CSV', 'community-idea-voting'); ?> <input type="file" name="votes_csv" accept=".csv,text/csv" required></label>
+                <button class="button"><?php echo esc_html__('Import ideas and votes', 'community-idea-voting'); ?></button>
+            </form>
 
             <h2><?php echo esc_html__('Historical results import', 'community-idea-voting'); ?></h2>
             <p><?php echo esc_html__('Import the documented canonical CSV format. Each import creates a closed historical survey; imported scores remain separate from live rankings.', 'community-idea-voting'); ?></p>
@@ -448,6 +469,29 @@ final class CIV_Admin
         }
         fclose($output);
         exit;
+    }
+
+    public function import_votes()
+    {
+        $this->require_admin();
+        check_admin_referer('civ_import_votes');
+        foreach (array('choices_csv', 'votes_csv') as $field) {
+            if (empty($_FILES[$field]['tmp_name']) || !isset($_FILES[$field]['error'], $_FILES[$field]['size']) ||
+                (int) $_FILES[$field]['error'] !== UPLOAD_ERR_OK || (int) $_FILES[$field]['size'] > 5 * MB_IN_BYTES ||
+                !is_uploaded_file($_FILES[$field]['tmp_name'])) {
+                wp_die(esc_html__('Upload both CSV files, each smaller than 5 MB.', 'community-idea-voting'), '', array('response' => 400));
+            }
+        }
+        $survey_id = isset($_POST['survey_id']) ? absint($_POST['survey_id']) : 0;
+        $data = CIV_Vote_Import::parse($_FILES['choices_csv']['tmp_name'], $_FILES['votes_csv']['tmp_name']);
+        if (is_wp_error($data)) {
+            wp_die(esc_html($data->get_error_message()), '', array('response' => 400));
+        }
+        $result = CIV_Vote_Import::save($survey_id, $data);
+        if (is_wp_error($result)) {
+            wp_die(esc_html($result->get_error_message()), '', array('response' => 400));
+        }
+        $this->redirect(__('Ideas and votes imported into the open survey.', 'community-idea-voting'));
     }
 
     public function import()
